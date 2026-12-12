@@ -3,5 +3,21 @@
         <item name="android:windowBackground">#0F1115</item>
         <item name="android:statusBarColor">#0F1115</item>
         <item name="android:navigationBarColor">#0F1115</item>
+        <item name="alertDialogTheme">@style/Dialog.Calc</item>
+        <item name="android:popupMenuStyle">@style/Popup.Calc</item>
+    </style>
+    <style name="Dialog.Calc" parent="Theme.MaterialComponents.Dialog.Alert">
+        <item name="colorPrimary">#FF8A3D</item>
+        <item name="colorSurface">#181B22</item>
+        <item name="android:colorBackground">#181B22</item>
+        <item name="buttonBarPositiveButtonStyle">@style/DlgBtn</item>
+        <item name="buttonBarNegativeButtonStyle">@style/DlgBtn</item>
+        <item name="buttonBarNeutralButtonStyle">@style/DlgBtn</item>
+    </style>
+    <style name="DlgBtn" parent="Widget.MaterialComponents.Button.TextButton.Dialog">
+        <item name="android:textColor">#FF9F5E</item>
+    </style>
+    <style name="Popup.Calc" parent="android:Widget.Material.PopupMenu">
+        <item name="android:popupBackground">#222733</item>
     </style>
 </resources>

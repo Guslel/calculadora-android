@@ -1,7 +1,22 @@
 package com.gustavo.calculadora;
 
 import android.graphics.drawable.GradientDrawable;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Menu;
+import android.widget.PopupMenu;
+import android.widget.ScrollView;
+import android.widget.Toast;
+import androidx.appcompat.app.AlertDialog;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.widget.LinearLayout;
@@ -37,6 +52,131 @@ public class MainActivity extends AppCompatActivity {
         if (b != null) { sb = new StringBuilder(b.getString("e", "")); }
         buildPad();
         refresh();
+        findViewById(R.id.menu).setOnClickListener(v -> {
+            PopupMenu m = new PopupMenu(this, v);
+            m.getMenu().add(Menu.NONE, 1, 0, "Histórico");
+            m.getMenu().add(Menu.NONE, 2, 1, "Buscar atualização");
+            m.setOnMenuItemClickListener(it -> {
+                if (it.getItemId() == 1) showHistory(); else checkUpdate();
+                return true;
+            });
+            m.show();
+        });
+    }
+
+    // ---------- Histórico (últimos 10) ----------
+    private static final int MAX_HIST = 10;
+    private SharedPreferences prefs() { return getSharedPreferences("calc", MODE_PRIVATE); }
+
+    private JSONArray loadHist() {
+        try { return new JSONArray(prefs().getString("hist", "[]")); } catch (Exception e) { return new JSONArray(); }
+    }
+
+    private void saveHist(String expr, String result) {
+        try {
+            JSONArray old = loadHist(), n = new JSONArray();
+            JSONObject o = new JSONObject();
+            o.put("e", expr); o.put("r", result);
+            n.put(o);
+            for (int i = 0; i < old.length() && n.length() < MAX_HIST; i++) {
+                JSONObject x = old.getJSONObject(i);
+                if (!x.getString("e").equals(expr)) n.put(x);
+            }
+            prefs().edit().putString("hist", n.toString()).apply();
+        } catch (Exception ignored) { }
+    }
+
+    private void showHistory() {
+        JSONArray h = loadHist();
+        if (h.length() == 0) { Toast.makeText(this, "Histórico vazio", Toast.LENGTH_SHORT).show(); return; }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(8), dp(8), dp(8), dp(8));
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Histórico recente").setView(sv)
+            .setNegativeButton("Fechar", null);
+        b.setNeutralButton("Limpar", (d, w) -> prefs().edit().remove("hist").apply());
+        AlertDialog dlg = b.create();
+        try {
+            for (int i = 0; i < h.length(); i++) {
+                JSONObject o = h.getJSONObject(i);
+                String e = o.getString("e"), r = o.getString("r");
+                TextView t = new TextView(this);
+                t.setText(pretty(e) + "\n= " + r);
+                t.setTextColor(0xFFF2F3F5);
+                t.setTextSize(18);
+                t.setGravity(Gravity.END);
+                t.setPadding(dp(16), dp(12), dp(16), dp(12));
+                t.setBackgroundResource(android.R.drawable.list_selector_background);
+                t.setOnClickListener(v -> {
+                    sb = new StringBuilder(e);
+                    justEvaluated = false;
+                    refresh();
+                    dlg.dismiss();
+                });
+                box.addView(t, new LinearLayout.LayoutParams(-1, -2));
+            }
+        } catch (Exception ignored) { }
+        dlg.show();
+    }
+
+    // ---------- Atualização via GitHub Releases ----------
+    private static final String LATEST = "https://api.github.com/repos/Guslel/calculadora-android/releases/latest";
+
+    private void checkUpdate() {
+        Toast.makeText(this, "Buscando atualização…", Toast.LENGTH_SHORT).show();
+        Handler ui = new Handler(Looper.getMainLooper());
+        new Thread(() -> {
+            try {
+                HttpURLConnection c = (HttpURLConnection) new URL(LATEST).openConnection();
+                c.setConnectTimeout(8000); c.setReadTimeout(8000);
+                c.setRequestProperty("Accept", "application/vnd.github+json");
+                if (c.getResponseCode() != 200) throw new Exception("HTTP " + c.getResponseCode());
+                StringBuilder r = new StringBuilder();
+                try (InputStream in = c.getInputStream()) {
+                    byte[] buf = new byte[4096]; int n;
+                    while ((n = in.read(buf)) > 0) r.append(new String(buf, 0, n, "UTF-8"));
+                }
+                JSONObject j = new JSONObject(r.toString());
+                String tag = j.getString("tag_name");
+                String url = j.getString("html_url");
+                JSONArray as = j.optJSONArray("assets");
+                if (as != null) for (int i = 0; i < as.length(); i++) {
+                    String u = as.getJSONObject(i).getString("browser_download_url");
+                    if (u.endsWith(".apk")) { url = u; break; }
+                }
+                String cur = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+                boolean newer = cmp(tag, cur) > 0;
+                String fu = url;
+                ui.post(() -> updateDialog(newer, tag, cur, fu));
+            } catch (Exception e) {
+                ui.post(() -> Toast.makeText(this, "Não foi possível buscar atualização", Toast.LENGTH_LONG).show());
+            }
+        }).start();
+    }
+
+    private static int cmp(String a, String b) {
+        String[] x = a.replaceAll("[^0-9.]", "").split("\\."), y = b.replaceAll("[^0-9.]", "").split("\\.");
+        for (int i = 0; i < Math.max(x.length, y.length); i++) {
+            int p = i < x.length && !x[i].isEmpty() ? Integer.parseInt(x[i]) : 0;
+            int q = i < y.length && !y[i].isEmpty() ? Integer.parseInt(y[i]) : 0;
+            if (p != q) return p > q ? 1 : -1;
+        }
+        return 0;
+    }
+
+    private void updateDialog(boolean newer, String tag, String cur, String url) {
+        if (isFinishing()) return;
+        if (!newer) {
+            new AlertDialog.Builder(this).setTitle("Tudo em dia").setMessage("Você já está na versão mais recente (" + cur + ").")
+                .setPositiveButton("OK", null).show();
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle("Nova versão " + tag)
+            .setMessage("Versão atual: " + cur + "\nDeseja baixar a atualização?")
+            .setPositiveButton("Baixar", (d, w) -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))))
+            .setNegativeButton("Agora não", null).show();
     }
 
     @Override protected void onSaveInstanceState(Bundle o) {
@@ -195,6 +335,7 @@ public class MainActivity extends AppCompatActivity {
             if (plain.length() > 40) throw new ArithmeticException();
             exprView.setText(format(v));
             resultView.setText(pretty(c));
+            saveHist(c, format(v));
             sb = new StringBuilder(plain);
             justEvaluated = true;
         } catch (ArithmeticException ex) {
